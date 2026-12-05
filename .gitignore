@@ -1,0 +1,7 @@
+.env
+*.log
+*.key
+id_*
+postgres/
+__pycache__/
+*.pyc
