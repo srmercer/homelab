@@ -1,4 +1,3 @@
+# Keep shell scripts in Linux line endings so they run on the server
 *.sh text eol=lf
 *.yml text eol=lf
-*.ps1 text eol=crlf
-*.md text

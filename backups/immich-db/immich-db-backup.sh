@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # immich-db-backup.sh
 #
-# Copies Immich's nightly database dumps off the photo drive onto a separate
-# physical drive, so one dead disk can't take out both the photos and the
-# backup of their database.
+# Copies Immich's nightly database dumps off the photo drive (/data2) onto a
+# separate physical drive (/data), so one dead disk can't take out both the
+# photos and the backup of their database.
 #
 # Immich itself creates the dumps at 02:00 (Admin > Settings > Backup).
 # This script runs at 03:00 from cron and:
@@ -13,15 +13,14 @@
 #   4. deletes copies older than KEEP_DAYS
 #
 # Install:  crontab -e   ->   0 3 * * * $HOME/bin/immich-db-backup.sh
-# Override any setting with an environment variable, e.g. SRC=/other/path.
 
 set -euo pipefail
 
-SRC="${SRC:-/mnt/photos-a/immich/library/backups}"   # Immich's dump folder (photo drive)
-DEST="${DEST:-/mnt/backup/immich-db}"                # a DIFFERENT physical drive
-LOG="${LOG:-/mnt/backup/immich-db.log}"
-KEEP_DAYS="${KEEP_DAYS:-30}"
-MAX_AGE_HOURS="${MAX_AGE_HOURS:-26}"   # dumps happen every 24h; allow a little slack
+SRC="/data2/immich/library/backups"
+DEST="/data/backups/immich-db"
+LOG="/data/backups/immich-db.log"
+KEEP_DAYS=30
+MAX_AGE_HOURS=26   # dumps happen every 24h; allow a little slack
 
 log() { echo "$(date '+%Y-%m-%d %H:%M:%S') $*" >> "$LOG"; }
 

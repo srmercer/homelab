@@ -1,0 +1,12 @@
+# Portainer CE: web dashboard for viewing and restarting containers.
+services:
+  portainer:
+    image: portainer/portainer-ce:lts   # Long-Term Support release for a server
+    container_name: portainer
+    restart: unless-stopped
+    ports:
+      - "9443:9443"            # HTTPS (self-signed), LAN only
+    volumes:
+      - ./data:/data
+      # Portainer needs to control Docker, not just read it, so no :ro here.
+      - /var/run/docker.sock:/var/run/docker.sock

@@ -1,91 +1,122 @@
-# Home Lab: Self-Hosted Photo Platform, Automated Backups and Linux Ops
+# Home Lab: Self-Hosted Photo Platform & Automated Backups
 
-A home lab I built and run myself to learn DevOps by doing it with real data
-that I can't afford to lose: my family's photos.
+I run a self-hosted photo backup service on my own Linux server, giving two iPhones
+automatic photo backup without paying for cloud storage. I built the deployment,
+the storage layout, the backup automation and the monitoring myself, and I keep it running.
 
-**Skills shown:** Docker and Docker Compose · Linux (Ubuntu, Kali) · Bash · PowerShell ·
-PostgreSQL · Redis/Valkey job queues · cron and Task Scheduler · SSH key auth ·
-Git and GitHub · backup design and verification · hardware troubleshooting
+**Stack:** Ubuntu Server · Docker Compose · PostgreSQL · Redis (Valkey) · Bash · cron · PowerShell · SSH · rsync · Uptime Kuma · ntfy · Portainer
 
 ---
 
-## What's running
+## What it does
+
+| Component | What it does |
+|---|---|
+| **Primary Immich stack** | Photo and video backup from my iPhone, with face recognition and smart search (4 containers) |
+| **Second, isolated Immich stack** | A separate instance for a family member: its own database, cache and storage disk, so the two libraries never mix |
+| **Shared machine-learning service** | The second stack reuses the first stack's ML container across Docker networks, so both fit on the original **~5 GB of RAM** |
+| **Off-disk database backups** | A nightly Bash job verifies Immich's database dumps and copies them to a different physical drive |
+| **PC → server backups** | A nightly PowerShell job archives folders from my Windows PC and ships them to the server over SSH |
+| **Monitoring and alerts** | Uptime Kuma checks every container and both Immich APIs, and sends Down/Up alerts to my phone through ntfy |
+| **Status screen** | The server's own monitor boots straight into a full-screen status page (green/red per service) |
+| **Dashboard** | Portainer CE for viewing logs and restarting containers from a browser |
+
+## Architecture
 
 ```mermaid
 flowchart LR
-    P1[iPhone 1] -->|auto backup| S1
-    P2[iPhone 2] -->|auto backup| S2
-    PC[Windows PC] -->|nightly tar + scp over SSH| BK[(Backup drive)]
+    phoneA[iPhone A] -->|Immich app| srvA
+    phoneB[iPhone B] -->|Immich app| srvB
+    pc[Windows PC] -->|nightly tar + scp over SSH| bk
 
-    subgraph WS[Ubuntu server: HP Z420, Xeon, ECC RAM, 3 data drives]
-        S1[Immich stack 1<br/>server · Postgres · Valkey] --> ML[Shared ML container]
-        S2[Immich stack 2<br/>server · Postgres · Valkey] --> ML
-        S1 -->|nightly DB dump| D1[(Photo drive A)]
-        S2 --> D2[(Photo drive B)]
-        D1 -->|3 AM cron: verify + copy| BK
+    subgraph server[Ubuntu server: HP Z420, 4 drives]
+        subgraph A[Stack 1 · port 2283]
+            srvA[immich-server] --> redisA[(Redis)]
+            srvA --> pgA[(PostgreSQL)]
+            srvA --> ml[machine-learning]
+        end
+        subgraph B[Stack 2 · port 2284]
+            srvB[immich-server] --> redisB[(Redis)]
+            srvB --> pgB[(PostgreSQL)]
+        end
+        srvB -. shared Docker network .-> ml
+
+        kuma[Uptime Kuma] -. checks .-> srvA
+        kuma -. checks .-> srvB
+        kuma --> screen[Status screen]
+
+        pgA -->|02:00 dump| photosA[/data2: photos + dumps/]
+        photosA -->|03:00 verify + copy| bk[/data: backups/]
     end
+    kuma -->|ntfy push| phoneA
 ```
 
-| Component | What it does | Tech |
-|---|---|---|
-| Photo platform | Two isolated [Immich](https://immich.app) stacks, one per phone, each on its own drive | Docker Compose, PostgreSQL (pgvector), Valkey, ML |
-| Shared ML service | Second stack reuses the first stack's machine-learning container across Docker networks, saving RAM on a 6 GB machine | External Docker networks |
-| Off-disk DB backup | Copies nightly database dumps to a *different physical drive*, checks integrity, keeps 30 days | Bash, cron, rsync, gzip |
-| PC → server backup | Nightly compressed archives of important folders, with rotation and logging | PowerShell, tar, scp, Task Scheduler |
-| Offline copy | Verified byte-for-byte snapshot of photos and DB dumps on removable media | rsync, checksums |
-| Patch management | Regular full upgrades and reboot checks on 3 Linux machines | apt, systemd |
+**Drive layout:** one disk per job, so a single failed drive can't take out both the data and its backup.
+
+| Drive | Holds |
+|---|---|
+| 128 GB SSD | OS + both PostgreSQL databases (databases do best on SSD) |
+| `/data2` (1 TB) | Stack 1 photos + Immich's own nightly DB dumps |
+| `/data3` (1 TB) | Stack 2 photos |
+| `/data` (1 TB) | Backups: verified DB dumps, PC archives |
+
+## Repository layout
+
+```
+immich/
+  primary/            official Immich compose file + example .env
+  second-instance/    my modified compose: renamed services, port 2284, shared ML network
+backups/
+  immich-db/          Bash: verify + copy DB dumps off-disk (cron, 03:00)
+  windows-to-linux/   PowerShell: tar + scp to the server (Task Scheduler, 20:00)
+monitoring/
+  uptime-kuma/        compose file for the monitor + alerts
+  portainer/          compose file for the dashboard
+  status-screen/      kiosk autostart: full-screen status page on the server's monitor
+docs/
+  lessons-learned.md  problems I hit and how I solved them
+  troubleshooting.md  incident notes: symptom → diagnosis → fix → lesson
+  hardware.md         server specs and the RAM upgrade
+```
+
+## Key decisions
+
+- **Separate stacks instead of two users on one server.** Fully isolated data and
+  databases: one instance can be upgraded, restored or removed without touching the other.
+- **Bind mounts, not Docker-managed volumes.** Photos and databases live in folders I
+  chose, so `docker compose down -v` can't delete them, and backup tools can see them.
+- **Shared ML instead of a second ML container.** Saved about 1 GB of RAM on what was then a 5 GB machine.
+  Required renaming the second stack's services (`DB_HOSTNAME`, `REDIS_HOSTNAME`) so they
+  don't clash with the first stack's `database`/`redis` names on the shared network.
+- **Verify before trusting a backup.** The DB backup script runs `gzip -t` on every dump,
+  and warns if the newest dump is over 26 h old (catches a silently stopped backup job).
+- **Check the app, not just the container.** A container can be running while the app
+  inside is broken, so each Immich stack has a container check *and* an API check
+  (`/api/server/ping` must answer `pong`).
+- **Least privilege for the status screen.** It runs as a separate auto-login user with
+  no sudo, so a screen left on in the room can't be used to change the server.
+
+## Results
+
+- Both phones back up automatically. The second instance ingested its first 155 photos and videos within minutes.
+- Nightly DB backups run unattended from cron and are logged and checked for integrity, with 30-day retention.
+- One-time full copy of both photo libraries to removable media, **verified byte-for-byte**
+  after a remount. (An earlier USB stick failed this check with I/O errors, so I'm glad I verified.)
+- **Alerts tested end to end:** stopping a throwaway test container sent a Down alert to my
+  phone, and starting it sent an Up alert.
+- **Reboot tested:** after a full power cycle, all 8 containers came back on their own and the
+  status screen came up green with no one logging in.
+- **RAM upgraded from 6 GB to 16 GB**, leaving about 11 GB free with everything running.
+
+## What's next
+
+- [ ] Do a full **restore test** of an Immich database dump into a scratch stack
+- [ ] Add automatic off-disk copies of the photo libraries themselves (not only the databases)
+- [ ] Extend the DB backup job to cover the second instance
+- [x] Monitoring and alerts (Uptime Kuma + ntfy) so a stopped container gets noticed
+- [x] RAM upgrade, 6 GB → 16 GB (see [docs/hardware.md](docs/hardware.md))
+- [ ] Nightly backup of the Uptime Kuma and Portainer settings (script written, not deployed yet)
 
 ---
 
-## Projects in this repo
-
-### 1. Second Immich instance with a shared ML container → [`immich/second-instance/`](immich/second-instance/)
-Running two copies of the same multi-container app on one host without clashes:
-unique project, service and container names; a different host port; a separate
-data drive; and its own database with a randomly generated password kept only in
-`.env` (never committed). To fit in limited RAM, it **joins the first stack's
-network** and uses its ML container instead of running a second one.
-
-### 2. Off-disk PostgreSQL backup → [`backups/immich-db-backup.sh`](backups/immich-db-backup.sh)
-**Problem:** Immich dumps its database every night, but onto the *same drive as the photos*.
-One disk failure would lose both.
-**Fix:** a cron job at 03:00 that
-1. alerts if the newest dump is older than 26 h (catches a silently stopped job)
-2. runs `gzip -t` on every dump before trusting it
-3. copies only new dumps to a separate disk
-4. prunes copies older than 30 days
-5. logs one summary line per run (`copied=1 pruned=0 kept=30 newest_age=1h`)
-
-### 3. Windows → Linux nightly backup → [`backups/windows-to-linux/`](backups/windows-to-linux/)
-PowerShell script that tars each folder, uploads over SSH with key auth, keeps the
-newest 7 per folder, and logs results. It fails safely: if the server is
-unreachable it skips the run and logs an error instead of half-running.
-
-### 4. Open-source contribution
-Wrote and tested a Dockerfile for a Node.js app in the
-[fork-commit-merge](https://github.com/fork-commit-merge/fork-commit-merge) project.
-**[PR #8788](https://github.com/fork-commit-merge/fork-commit-merge/pull/8788) was reviewed and merged.**
-Workflow: fork → clone → branch → build and test locally → commit → push → PR → review → merge.
-
----
-
-## Troubleshooting log
-Real problems I hit and how I diagnosed them → [`docs/troubleshooting.md`](docs/troubleshooting.md)
-
-A few highlights:
-- **Server wouldn't boot after a RAM upgrade:** mixed non-ECC memory with ECC; identified, removed, and confirmed ECC active again via the kernel's EDAC driver.
-- **SSH key rejected:** an invisible UTF-8 byte-order mark added by PowerShell at the start of `authorized_keys`. Found it with `cat -A`, fixed with `sed`.
-- **Failing USB drive:** I/O errors and disconnects in `dmesg`. Replaced the drive and verified the new copy byte-for-byte before trusting it.
-
----
-
-## What I'd do next
-- [ ] Extend the off-disk DB backup to the second instance
-- [ ] Add alerts (email or push) when a backup check fails
-- [ ] Upgrade server RAM to 32 GB ECC Registered
-- [ ] Python data pipeline over the photo metadata (batching, retries, privacy filtering)
-- [ ] Move one service to AWS and manage it with Terraform
-
-## Security notes
-No secrets, IP addresses or personal data are stored in this repo.
-Passwords live in `.env` files with `chmod 600` on the server; see `.env.example` for the shape.
+Related: [my merged open-source PR](https://github.com/fork-commit-merge/fork-commit-merge/pull/8788) (a Dockerfile for a Node.js app).

@@ -1,15 +1,17 @@
 # Backs up folders from a Windows PC to a Linux server over SSH.
 # Each run creates a dated .tar.gz per folder on the server and keeps the newest $KeepCount.
-# Requires: OpenSSH client (built into Windows 10/11) and key-based login to the server.
+#
+# Requirements: Windows 10/11 (built-in tar.exe and OpenSSH client), key-based SSH
+# login to the server, and a host alias in ~/.ssh/config.
 
 # ---------- Settings (edit these) ----------
 $Sources = @(
     "$env:USERPROFILE\Documents",
     "$env:USERPROFILE\Desktop\projects"
 )
-$SshHost    = "homeserver"               # a Host entry in ~/.ssh/config
-$RemoteDir  = "/mnt/backup/windows-pc"   # folder on the server's backup drive
-$KeepCount  = 7                          # how many backups to keep per folder
+$SshHost    = "workstation"                # host alias from ~/.ssh/config
+$RemoteDir  = "/data/backups/windows-pc"   # on the server's backup drive
+$KeepCount  = 7                            # how many backups to keep per folder
 $Exclude    = @("__pycache__", "*.pyc", "My Music", "My Pictures", "My Videos", "desktop.ini")
 # -------------------------------------------
 
@@ -27,7 +29,7 @@ $failed = 0
 
 Write-Log "=== Backup started ==="
 
-# Make sure the server is reachable and the folder exists; skip the run if not
+# Make sure the server is reachable and the folder exists
 ssh -o BatchMode=yes -o ConnectTimeout=10 $SshHost "mkdir -p '$RemoteDir'"
 if ($LASTEXITCODE -ne 0) {
     Write-Log "ERROR: cannot reach $SshHost over SSH. Backup skipped."
@@ -41,8 +43,9 @@ foreach ($src in $Sources) {
         continue
     }
 
-    # Safe file name for the archive, e.g. "my-project"
+    # Safe name for the archive, e.g. "my-project"
     $name    = (Split-Path $src -Leaf) -replace "[^A-Za-z0-9._-]", "-"
+    # Write to a temp file, not a pipe: PowerShell 5.1 pipes corrupt binary data
     $archive = Join-Path $env:TEMP "$name`_$stamp.tar.gz"
 
     try {

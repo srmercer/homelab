@@ -1,0 +1,13 @@
+# Uptime Kuma: watches every container and the Immich APIs, sends phone alerts via ntfy.
+services:
+  uptime-kuma:
+    image: louislam/uptime-kuma:2
+    container_name: uptime-kuma
+    restart: unless-stopped
+    ports:
+      - "3001:3001"            # LAN only; not forwarded to the internet
+    volumes:
+      - ./data:/app/data       # bind mount: settings + SQLite DB live in a folder I can back up
+      # Lets Kuma see container state. Note: the Docker socket is root-equivalent
+      # even with :ro, so this container is trusted and kept LAN-only.
+      - /var/run/docker.sock:/var/run/docker.sock:ro

@@ -1,7 +1,7 @@
+# Never commit secrets or data
 .env
 *.log
-*.key
-id_*
 postgres/
-__pycache__/
-*.pyc
+library/
+*.sql
+*.sql.gz

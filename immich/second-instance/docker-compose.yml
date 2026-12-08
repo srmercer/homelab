@@ -1,21 +1,26 @@
 #
-# Second Immich instance on the same host as an existing one.
-# Based on the official Immich docker-compose.yml, with these changes:
-#   - its own project name, service names and container names, so nothing clashes
-#   - host port 2284 instead of 2283
-#   - photos stored on a separate drive (UPLOAD_LOCATION in .env)
-#   - no machine-learning container of its own: it joins the first instance's
-#     network (immich_default) and uses immich_machine_learning from there,
-#     which saves several GB of RAM on a small server
+# Second, isolated Immich instance, based on the official Immich compose file.
 #
-# Start:  docker compose up -d
+# Differences from the primary stack (../primary):
+#   - its own project, container and service names, so nothing clashes
+#   - web port 2284 instead of 2283
+#   - photos on a separate drive (set UPLOAD_LOCATION in .env)
+#   - NO machine-learning container of its own: it borrows the primary stack's
+#     immich_machine_learning by joining that stack's network (immich_default).
+#     Saves ~1 GB RAM on a 5 GB server.
+#
+# Because both stacks' services share a network, the default service names
+# ("database", "redis") would be ambiguous. Hence the renamed services plus
+# DB_HOSTNAME / REDIS_HOSTNAME below.
+#
+# Requires the primary stack to be running first (it creates immich_default).
 #
 
-name: immich-second
+name: immich-family
 
 services:
-  second-server:
-    container_name: immich_second_server
+  family-server:
+    container_name: immich_family_server
     image: ghcr.io/immich-app/immich-server:${IMMICH_VERSION:-release}
     volumes:
       - ${UPLOAD_LOCATION}:/data
@@ -23,30 +28,30 @@ services:
     env_file:
       - .env
     environment:
-      DB_HOSTNAME: second-database
-      REDIS_HOSTNAME: second-redis
+      DB_HOSTNAME: family-database
+      REDIS_HOSTNAME: family-redis
       IMMICH_MACHINE_LEARNING_URL: http://immich_machine_learning:3003
     ports:
       - '2284:2283'
     depends_on:
-      - second-redis
-      - second-database
+      - family-redis
+      - family-database
     networks:
-      - default     # private network for this instance's own database and redis
-      - shared-ml   # the first instance's network, to reach its ML container
+      - default
+      - shared-ml
     restart: always
     healthcheck:
       disable: false
 
-  second-redis:
-    container_name: immich_second_redis
+  family-redis:
+    container_name: immich_family_redis
     image: docker.io/valkey/valkey:9@sha256:418652cfb58ef879d4978c33553735d7147016032d5aefaa14c828e611eb9dfd
     healthcheck:
       test: redis-cli ping | grep -q PONG || exit 1
     restart: always
 
-  second-database:
-    container_name: immich_second_postgres
+  family-database:
+    container_name: immich_family_postgres
     image: ghcr.io/immich-app/postgres:14-vectorchord0.4.3-pgvectors0.2.0@sha256:bcf63357191b76a916ae5eb93464d65c07511da41e3bf7a8416db519b40b1c23
     environment:
       POSTGRES_PASSWORD: ${DB_PASSWORD}
@@ -63,4 +68,4 @@ services:
 networks:
   shared-ml:
     external: true
-    name: immich_default   # created by the first Immich stack
+    name: immich_default

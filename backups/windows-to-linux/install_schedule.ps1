@@ -14,6 +14,6 @@ $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -RunOnlyIfNetworkAv
             -ExecutionTimeLimit (New-TimeSpan -Hours 2)
 
 Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger `
-    -Settings $settings -Description "Backs up files to the home server over SSH" -Force | Out-Null
+    -Settings $settings -Description "Backs up files to the Linux server over SSH" -Force | Out-Null
 
 Write-Host "Scheduled '$TaskName' daily at $Time."
